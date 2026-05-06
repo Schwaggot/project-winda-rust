@@ -1,64 +1,110 @@
 use std::fs;
 use std::path::Path;
+use std::sync::mpsc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use image::{ImageBuffer, RgbaImage};
+use piston_window::wgpu;
 
 const SCREENSHOT_DIR: &str = "screenshots";
 
-const GL_RGBA: u32 = 0x1908;
-const GL_UNSIGNED_BYTE: u32 = 0x1401;
-const GL_PACK_ALIGNMENT: u32 = 0x0D05;
-const GL_VIEWPORT: u32 = 0x0BA2;
-
-#[cfg(target_os = "windows")]
-#[link(name = "opengl32")]
-unsafe extern "system" {
-    fn glReadPixels(x: i32, y: i32, width: i32, height: i32, format: u32, ty: u32, pixels: *mut u8);
-    fn glPixelStorei(pname: u32, param: i32);
-    fn glGetIntegerv(pname: u32, params: *mut i32);
-}
-
-#[cfg(target_os = "linux")]
-#[link(name = "GL")]
-unsafe extern "system" {
-    fn glReadPixels(x: i32, y: i32, width: i32, height: i32, format: u32, ty: u32, pixels: *mut u8);
-    fn glPixelStorei(pname: u32, param: i32);
-    fn glGetIntegerv(pname: u32, params: *mut i32);
-}
-
-#[cfg(target_os = "macos")]
-#[link(name = "OpenGL", kind = "framework")]
-unsafe extern "system" {
-    fn glReadPixels(x: i32, y: i32, width: i32, height: i32, format: u32, ty: u32, pixels: *mut u8);
-    fn glPixelStorei(pname: u32, param: i32);
-    fn glGetIntegerv(pname: u32, params: *mut i32);
-}
-
-/// Capture the current GL back buffer (sized via `GL_VIEWPORT`, so DPI scaling is
-/// handled correctly) and write it to `path` as PNG. Must be called while a GL
-/// context is current (i.e. immediately after rendering).
+/// Copy the contents of a wgpu texture to a CPU buffer and write it to `path`
+/// as PNG. The texture must have been created with `COPY_SRC` usage and
+/// rendering to it must have been queue-submitted before this call.
 ///
-/// Returns the saved path on success.
-pub fn capture(path: &str) -> Result<String, String> {
-    let mut vp = [0i32; 4];
-    unsafe { glGetIntegerv(GL_VIEWPORT, vp.as_mut_ptr()) };
-    let (x, y, width, height) = (vp[0], vp[1], vp[2], vp[3]);
-    if width <= 0 || height <= 0 {
-        return Err(format!("invalid viewport {:?}", vp));
+/// Handles BGRA <-> RGBA channel swap and the 256-byte row-alignment that
+/// `copy_texture_to_buffer` requires.
+pub fn capture(
+    path: &str,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+) -> Result<String, String> {
+    if width == 0 || height == 0 {
+        return Err(format!("invalid dimensions {}x{}", width, height));
     }
 
-    let pixels = (width as usize) * (height as usize) * 4;
-    let mut buf = vec![0u8; pixels];
-    unsafe {
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buf.as_mut_ptr());
-    }
+    let bgra = match format {
+        wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm => true,
+        wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Rgba8Unorm => false,
+        other => return Err(format!("unsupported surface format {:?}", other)),
+    };
 
-    let mut img: RgbaImage = ImageBuffer::from_raw(width as u32, height as u32, buf)
-        .ok_or_else(|| "buffer size mismatch".to_string())?;
-    // GL's origin is bottom-left; PNG/image's is top-left.
-    image::imageops::flip_vertical_in_place(&mut img);
+    let bytes_per_pixel = 4u32;
+    let unpadded_bytes_per_row = width * bytes_per_pixel;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let padded_bytes_per_row = ((unpadded_bytes_per_row + align - 1) / align) * align;
+    let buffer_size = (padded_bytes_per_row as u64) * (height as u64);
+
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("screenshot-readback"),
+        size: buffer_size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("screenshot-encoder"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_bytes_per_row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(std::iter::once(encoder.finish()));
+
+    let slice = buffer.slice(..);
+    let (tx, rx) = mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = tx.send(result);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| format!("device poll: {:?}", e))?;
+    rx.recv()
+        .map_err(|e| format!("map_async channel: {}", e))?
+        .map_err(|e| format!("buffer map: {:?}", e))?;
+
+    let mapped = slice.get_mapped_range();
+
+    // Strip row padding and swap BGRA -> RGBA if needed.
+    let row_bytes = (width * bytes_per_pixel) as usize;
+    let mut rgba = Vec::with_capacity(row_bytes * height as usize);
+    for y in 0..height as usize {
+        let start = y * padded_bytes_per_row as usize;
+        let row = &mapped[start..start + row_bytes];
+        if bgra {
+            for px in row.chunks_exact(4) {
+                rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+            }
+        } else {
+            rgba.extend_from_slice(row);
+        }
+    }
+    drop(mapped);
+    buffer.unmap();
+
+    let img: RgbaImage = ImageBuffer::from_raw(width, height, rgba)
+        .ok_or_else(|| "rgba buffer size mismatch".to_string())?;
 
     if let Some(parent) = Path::new(path).parent() {
         if !parent.as_os_str().is_empty() {

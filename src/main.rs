@@ -1,11 +1,10 @@
-extern crate find_folder;
 extern crate piston_window;
 
 use std::time::Instant;
 
-use piston_window::color::BLACK;
-use piston_window::types::Color;
-use piston_window::*;
+use piston_window::{BuiltInFont, PistonWindow, RenderEvent, WindowSettings};
+use piston_window::texture::TextureSettings;
+use piston_window::wgpu;
 
 use crate::building::Building;
 use crate::entity::Entity;
@@ -24,37 +23,26 @@ mod person;
 mod screenshot;
 mod world;
 
-static GREY: Color = [
-    0x16 as f32 / 255.0,
-    0x16 as f32 / 255.0,
-    0x18 as f32 / 255.0,
-    1.0,
-];
-static WHITE: Color = [
-    0xf2 as f32 / 255.0,
-    0xf5 as f32 / 255.0,
-    0xf4 as f32 / 255.0,
-    1.0,
-];
+const GREY: [f32; 4] = [0x16 as f32 / 255.0, 0x16 as f32 / 255.0, 0x18 as f32 / 255.0, 1.0];
+const WHITE: [f32; 4] = [0xf2 as f32 / 255.0, 0xf5 as f32 / 255.0, 0xf4 as f32 / 255.0, 1.0];
+const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
-fn draw_building(mut window: &mut PistonWindow, event: &Event, building: &Building) {
-    window.draw_2d(event, |context, graphics, device| {
-        let rect = math::margin_rectangle(
-            [
-                25.0,
-                building.altitude as f64,
-                building.width as f64,
-                building.height as f64,
-            ],
-            5.0,
-        );
-        Rectangle::new_border(BLACK, 2.0).draw(
-            rect,
-            &context.draw_state,
-            context.transform,
-            graphics,
-        );
-    });
+fn draw_building<G>(c: piston_window::graphics::Context, g: &mut G, building: &Building)
+where
+    G: piston_window::graphics::Graphics,
+{
+    use piston_window::graphics::*;
+
+    let rect = math::margin_rectangle(
+        [
+            25.0,
+            building.altitude as f64,
+            building.width as f64,
+            building.height as f64,
+        ],
+        5.0,
+    );
+    Rectangle::new_border(BLACK, 2.0).draw(rect, &c.draw_state, c.transform, g);
 }
 
 fn main() {
@@ -110,12 +98,13 @@ fn main() {
         .build()
         .unwrap();
 
-    let assets = find_folder::Search::ParentsThenKids(3, 3)
-        .for_folder("assets")
-        .unwrap();
-    println!("{:?}", assets);
+    // Add COPY_SRC so screenshot::capture can read back the rendered frame.
+    window.surface_config.usage |= wgpu::TextureUsages::COPY_SRC;
+    window.surface
+        .configure(&window.device, &window.surface_config);
+
     let mut glyphs = window
-        .load_font(assets.join("FiraSans-Regular.ttf"))
+        .load_builtin_font(BuiltInFont::FiraSansRegular, TextureSettings::new())
         .unwrap();
 
     let screenshot_rx = match ipc::start_listener() {
@@ -133,50 +122,98 @@ fn main() {
 
         world.building.elevator.simulate(elapsed);
 
-        draw_building(&mut window, &event, &world.building);
+        render_frame(
+            &mut window,
+            &event,
+            &world,
+            &mut glyphs,
+            screenshot_rx.as_ref(),
+        );
+    }
+}
 
-        window.draw_2d(&event, |context, graphics, device| {
-            clear(GREY, graphics);
+fn render_frame(
+    window: &mut PistonWindow,
+    event: &piston_window::Event,
+    world: &World,
+    glyphs: &mut piston_window::Glyphs<'_>,
+    screenshot_rx: Option<&std::sync::mpsc::Receiver<ipc::ScreenshotRequest>>,
+) {
+    let render_args = match event.render_args() {
+        Some(a) => a,
+        None => return,
+    };
+
+    // Only pick up a screenshot request once we know we're going to render -
+    // otherwise the request would be dropped without a response.
+    let pending_capture: Option<ipc::ScreenshotRequest> =
+        screenshot_rx.and_then(|rx| rx.try_recv().ok());
+
+    let surface_texture = match window.surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(t) => t,
+        _ => return,
+    };
+    let view = surface_texture
+        .texture
+        .create_view(&wgpu::TextureViewDescriptor::default());
+
+    let device = window.device.clone();
+    let elevator_alt = world.building.elevator.altitude as f64;
+    let building = &world.building;
+    let (_, command_buffer) = window.g2d.draw(
+        &window.surface_config,
+        &view,
+        render_args.viewport(),
+        |c, g| {
+            use piston_window::graphics::*;
+
+            clear(GREY, g);
+
+            draw_building(c, g, building);
 
             let rect = math::margin_rectangle(
-                [25.0, world.building.elevator.altitude as f64 * 100.0, 80.0, 100.0],
-                1 as f64 * 5.0,
+                [25.0, elevator_alt * 100.0, 80.0, 100.0],
+                5.0,
             );
-            Rectangle::new_border(WHITE, 2.0).draw(
-                rect,
-                &context.draw_state,
-                context.transform,
-                graphics,
-            );
+            Rectangle::new_border(WHITE, 2.0).draw(rect, &c.draw_state, c.transform, g);
 
             for i in 0..=10 {
-                text::Text::new_color(WHITE, 16)
+                Text::new_color(WHITE, 16)
                     .draw(
                         format!("{}m", i).as_str(),
-                        &mut glyphs,
-                        &context.draw_state,
-                        context.transform.trans(0.0, i as f64 * 100.0 - 2.0),
-                        graphics,
+                        glyphs,
+                        &c.draw_state,
+                        c.transform.trans(0.0, i as f64 * 100.0 - 2.0),
+                        g,
                     )
-                    .unwrap();
+                    .ok();
                 line(
                     WHITE,
                     1.0,
                     [0.0, i as f64 * 100.0, 20.0, i as f64 * 100.0],
-                    context.transform,
-                    graphics,
+                    c.transform,
+                    g,
                 );
             }
-            glyphs.factory.encoder.flush(device);
-        });
+        },
+    );
+    window.queue.submit(std::iter::once(command_buffer));
 
-        // GL context is still current after draw_2d. Service any pending
-        // screenshot requests from the IPC thread before the next swap.
-        if let Some(rx) = &screenshot_rx {
-            while let Ok(req) = rx.try_recv() {
-                let result = screenshot::capture(&req.path);
-                let _ = req.response.send(result);
-            }
-        }
+    // Service the screenshot request before presenting (and consuming) the
+    // surface texture.
+    if let Some(req) = pending_capture {
+        let result = screenshot::capture(
+            &req.path,
+            &window.device,
+            &window.queue,
+            &surface_texture.texture,
+            window.surface_config.width,
+            window.surface_config.height,
+            window.surface_config.format,
+        );
+        let _ = req.response.send(result);
     }
+
+    surface_texture.present();
+    let _ = device;
 }

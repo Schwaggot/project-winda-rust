@@ -5,10 +5,7 @@ authors = ["Schwaggot <tom.ryan@posteo.de>"]
 edition = "2018"
 
 [dependencies]
-# Pinned: 0.147 is the latest but breaks our rendering API surface
-# (color/types modules removed, Rectangle/clear/line/text relocated,
-# glyphs.factory.encoder replaced). Upgrade in a separate refactor.
-piston_window = "0.127"
+piston_window = "0.147"
 rand = "0.10"
 find_folder = "0.3"
 image = "0.25"
