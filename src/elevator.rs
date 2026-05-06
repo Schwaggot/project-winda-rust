@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use crate::elevator_shaft::ElevatorShaft;
 use crate::entity::Entity;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -9,7 +8,6 @@ pub(crate) enum State {
     Accelerating,
     Decelerating,
     MaxVelocity,
-    Overweight,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -28,39 +26,16 @@ pub(crate) enum Direction {
 
 #[derive(Debug)]
 pub(crate) struct Elevator {
-    // width in meters
-    width: f32,
-    // height in meters
-    height: f32,
-
-    // maximum weight in kg
-    max_weight: f32,
-    // maximum capacity
-    max_passengers: u8,
-    // maximum velocity in m/s
     max_velocity: f32,
-    // in meters
     min_altitude: f32,
-    // maximum altitude in meters
     max_altitude: f32,
-    // time the doors stay open
     door_remain_open_duration: Duration,
-    // time it takes to open/close the doors
     door_action_duration: Duration,
-    // acceleration in m/s²
     pub(crate) acceleration: f32,
-    // deceleration in m/s²
     pub(crate) deceleration: f32,
 
-    // altitude in meters
     pub(crate) altitude: f32,
-    // target altitude in meters
     pub(crate) target_altitude: f32,
-    // weight in kg
-    pub(crate) weight: f32,
-    // current number of people inside
-    passengers: u8,
-    // velocity in m/s
     pub(crate) velocity: f32,
 
     pub(crate) door_state: DoorState,
@@ -72,11 +47,6 @@ pub(crate) struct Elevator {
 impl Elevator {
     pub(crate) fn new() -> Self {
         Self {
-            width: 2.8,
-            height: 2.2,
-
-            max_weight: 250.0,
-            max_passengers: 6,
             max_velocity: 1.6,
             min_altitude: 0.0,
             max_altitude: 10.0,
@@ -87,14 +57,12 @@ impl Elevator {
 
             altitude: 0.0,
             target_altitude: 10.0,
-            weight: 0.0,
-            passengers: 0,
             velocity: 0.0,
 
             door_state: DoorState::Open,
-            door_action_time_elapsed: Duration::from_millis(0),
-            state: crate::elevator::State::Stopped,
-            direction: crate::elevator::Direction::Up,
+            door_action_time_elapsed: Duration::ZERO,
+            state: State::Stopped,
+            direction: Direction::Up,
         }
     }
 }

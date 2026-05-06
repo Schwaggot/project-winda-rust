@@ -14,9 +14,7 @@ use crate::world::World;
 
 mod building;
 mod elevator;
-mod elevator_shaft;
 mod entity;
-mod floor;
 mod ipc;
 mod name_generator;
 mod person;
@@ -66,7 +64,11 @@ fn main() {
 
     for _ in 0..100 {
         let person = PersonBuilder::new().finish();
-        println!("{:?}", person);
+        let sex = if person.gender == Gender::Male { "M" } else { "F" };
+        println!(
+            "{:<12} {} age={:>2} h={:.2}m w={:>5.1}kg",
+            person.name, sex, person.age, person.height, person.weight,
+        );
 
         if person.gender == Gender::Male {
             num_males += 1;
