@@ -18,8 +18,10 @@ mod elevator;
 mod elevator_shaft;
 mod entity;
 mod floor;
+mod ipc;
 mod name_generator;
 mod person;
+mod screenshot;
 mod world;
 
 static GREY: Color = [
@@ -56,6 +58,21 @@ fn draw_building(mut window: &mut PistonWindow, event: &Event, building: &Buildi
 }
 
 fn main() {
+    // Subcommand: `project-winda snap [path]` connects to a running instance
+    // and triggers a screenshot.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(|s| s.as_str()) == Some("snap") {
+        let path = args.get(2).map(|s| s.as_str());
+        match ipc::snap_subcommand(path) {
+            Ok(resp) if resp.starts_with("ok") => std::process::exit(0),
+            Ok(_) => std::process::exit(1),
+            Err(e) => {
+                eprintln!("snap failed: {}", e);
+                std::process::exit(1);
+            }
+        }
+    }
+
     let mut world = World::new();
 
     let mut num_males = 0;
@@ -101,6 +118,14 @@ fn main() {
         .load_font(assets.join("FiraSans-Regular.ttf"))
         .unwrap();
 
+    let screenshot_rx = match ipc::start_listener() {
+        Ok(rx) => Some(rx),
+        Err(e) => {
+            eprintln!("[ipc] failed to start listener: {}", e);
+            None
+        }
+    };
+
     while let Some(event) = window.next() {
         let current = start.elapsed();
         let elapsed = current - last_time;
@@ -144,5 +169,14 @@ fn main() {
             }
             glyphs.factory.encoder.flush(device);
         });
+
+        // GL context is still current after draw_2d. Service any pending
+        // screenshot requests from the IPC thread before the next swap.
+        if let Some(rx) = &screenshot_rx {
+            while let Ok(req) = rx.try_recv() {
+                let result = screenshot::capture(&req.path);
+                let _ = req.response.send(result);
+            }
+        }
     }
 }

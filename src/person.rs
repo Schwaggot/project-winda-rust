@@ -1,4 +1,4 @@
-use rand::Rng;
+use rand::RngExt;
 
 use crate::name_generator::NameGenerator;
 
@@ -64,14 +64,14 @@ impl PersonBuilder {
         self
     }
 
-    pub(crate) fn finish(mut self) -> Person {
-        let mut rng = rand::thread_rng();
+    pub(crate) fn finish(self) -> Person {
+        let mut rng = rand::rng();
 
         // if no gender is supplied randomly select one
         let gender = match self.gender {
             Some(x) => x,
             None => {
-                if rng.gen_range(0..=1) == 0 {
+                if rng.random_range(0..=1) == 0 {
                     Gender::Male
                 } else {
                     Gender::Female
@@ -89,14 +89,14 @@ impl PersonBuilder {
         // elevator buttons) and 99 (still able to walk on its own)
         let age = match self.age {
             Some(x) => x,
-            None => rng.gen_range(6..=99),
+            None => rng.random_range(6..=99),
         };
 
         // if no weight supplied calculate height based on age and gender
         // TODO educated guess or formula
         let height = match self.height {
             Some(x) => x,
-            None => rng.gen_range(1.50..=1.90),
+            None => rng.random_range(1.50..=1.90),
         };
 
         // if no weight supplied calculate weight based on Hamwi method,

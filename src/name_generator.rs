@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{self, BufRead};
 use std::path::Path;
 
-use rand::seq::SliceRandom;
+use rand::seq::IndexedRandom;
 
 use person::Gender;
 
@@ -60,12 +60,12 @@ impl NameGenerator {
     pub fn generate_name(self, gender: Gender) -> String {
         if gender == Gender::Male {
             self.male_names
-                .choose(&mut rand::thread_rng())
+                .choose(&mut rand::rng())
                 .unwrap()
                 .clone()
         } else {
             self.female_names
-                .choose(&mut rand::thread_rng())
+                .choose(&mut rand::rng())
                 .unwrap()
                 .clone()
         }

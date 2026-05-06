@@ -16,3 +16,6 @@ Cargo.lock
 
 # JetBrains IDEs (IntelliJ, RustRover, CLion, etc.)
 .idea/
+
+# Screenshots produced by the in-app capture / `cargo run -- snap`
+screenshots/
