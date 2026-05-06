@@ -1,0 +1,29 @@
+# Normalize line endings: detect text automatically, store as LF in the repo.
+# On checkout, Windows users with core.autocrlf=true get CRLF in their working tree.
+* text=auto eol=lf
+
+# Source / config: always treated as text
+*.rs       text
+*.toml     text
+*.md       text
+*.txt      text
+*.json     text
+*.yml      text
+*.yaml     text
+*.lock     text
+.gitignore text
+.gitattributes text
+
+# Binaries: never line-end-converted, never diffed as text
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.bmp   binary
+*.webp  binary
+*.ttf   binary
+*.otf   binary
+*.woff  binary
+*.woff2 binary
+*.pdb   binary
