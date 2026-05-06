@@ -27,9 +27,11 @@ pub fn capture(
         return Err(format!("invalid dimensions {}x{}", width, height));
     }
 
-    let bgra = match format {
-        wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm => true,
-        wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Rgba8Unorm => false,
+    let (bgra, srgb) = match format {
+        wgpu::TextureFormat::Bgra8UnormSrgb => (true, true),
+        wgpu::TextureFormat::Bgra8Unorm => (true, false),
+        wgpu::TextureFormat::Rgba8UnormSrgb => (false, true),
+        wgpu::TextureFormat::Rgba8Unorm => (false, false),
         other => return Err(format!("unsupported surface format {:?}", other)),
     };
 
@@ -86,18 +88,22 @@ pub fn capture(
 
     let mapped = slice.get_mapped_range();
 
-    // Strip row padding and swap BGRA -> RGBA if needed.
+    // Strip row padding, swap BGRA -> RGBA if needed, and undo the GPU's
+    // sRGB encoding so the saved PNG bytes round-trip the colors that piston
+    // was originally given (rather than the encoded surface representation).
     let row_bytes = (width * bytes_per_pixel) as usize;
     let mut rgba = Vec::with_capacity(row_bytes * height as usize);
+    let lut: [u8; 256] = if srgb { build_srgb_decode_lut() } else { identity_lut() };
     for y in 0..height as usize {
         let start = y * padded_bytes_per_row as usize;
         let row = &mapped[start..start + row_bytes];
-        if bgra {
-            for px in row.chunks_exact(4) {
-                rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-            }
-        } else {
-            rgba.extend_from_slice(row);
+        for px in row.chunks_exact(4) {
+            let (r, g, b, a) = if bgra {
+                (px[2], px[1], px[0], px[3])
+            } else {
+                (px[0], px[1], px[2], px[3])
+            };
+            rgba.extend_from_slice(&[lut[r as usize], lut[g as usize], lut[b as usize], a]);
         }
     }
     drop(mapped);
@@ -133,6 +139,31 @@ fn utc_timestamp() -> String {
     let days = (secs / 86400) as i64;
     let (year, month, day) = days_to_ymd(days);
     format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", year, month, day, h, m, s)
+}
+
+fn identity_lut() -> [u8; 256] {
+    let mut lut = [0u8; 256];
+    for i in 0..256 {
+        lut[i] = i as u8;
+    }
+    lut
+}
+
+/// Lookup table mapping an sRGB-encoded byte to its linear-light equivalent
+/// (also as a byte). Used to undo the GPU's auto-conversion when reading back
+/// from an sRGB-format surface so the saved PNG matches the input colors.
+fn build_srgb_decode_lut() -> [u8; 256] {
+    let mut lut = [0u8; 256];
+    for i in 0..256 {
+        let f = i as f32 / 255.0;
+        let linear = if f <= 0.04045 {
+            f / 12.92
+        } else {
+            ((f + 0.055) / 1.055).powf(2.4)
+        };
+        lut[i] = (linear * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+    lut
 }
 
 // Howard Hinnant's "days from civil" inverse, see

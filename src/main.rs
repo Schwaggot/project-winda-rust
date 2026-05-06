@@ -27,21 +27,19 @@ const GREY: [f32; 4] = [0x16 as f32 / 255.0, 0x16 as f32 / 255.0, 0x18 as f32 / 
 const WHITE: [f32; 4] = [0xf2 as f32 / 255.0, 0xf5 as f32 / 255.0, 0xf4 as f32 / 255.0, 1.0];
 const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
+/// Logical window height. Used to flip the y-axis so altitude grows upward.
+const WIN_H: f64 = 1080.0;
+
 fn draw_building<G>(c: piston_window::graphics::Context, g: &mut G, building: &Building)
 where
     G: piston_window::graphics::Graphics,
 {
     use piston_window::graphics::*;
 
-    let rect = math::margin_rectangle(
-        [
-            25.0,
-            building.altitude as f64,
-            building.width as f64,
-            building.height as f64,
-        ],
-        5.0,
-    );
+    // Flip y: building sits on the floor, height extends upward.
+    let h = building.height as f64;
+    let top = WIN_H - building.altitude as f64 - h;
+    let rect = math::margin_rectangle([25.0, top, building.width as f64, h], 5.0);
     Rectangle::new_border(BLACK, 2.0).draw(rect, &c.draw_state, c.transform, g);
 }
 
@@ -171,29 +169,24 @@ fn render_frame(
 
             draw_building(c, g, building);
 
-            let rect = math::margin_rectangle(
-                [25.0, elevator_alt * 100.0, 80.0, 100.0],
-                5.0,
-            );
+            // Elevator: 100 px tall, sitting at altitude * 100 above the floor.
+            let elev_h = 100.0;
+            let elev_top = WIN_H - elevator_alt * 100.0 - elev_h;
+            let rect = math::margin_rectangle([25.0, elev_top, 80.0, elev_h], 5.0);
             Rectangle::new_border(WHITE, 2.0).draw(rect, &c.draw_state, c.transform, g);
 
             for i in 0..=10 {
+                let y = WIN_H - (i as f64) * 100.0;
                 Text::new_color(WHITE, 16)
                     .draw(
                         format!("{}m", i).as_str(),
                         glyphs,
                         &c.draw_state,
-                        c.transform.trans(0.0, i as f64 * 100.0 - 2.0),
+                        c.transform.trans(0.0, y - 2.0),
                         g,
                     )
                     .ok();
-                line(
-                    WHITE,
-                    1.0,
-                    [0.0, i as f64 * 100.0, 20.0, i as f64 * 100.0],
-                    c.transform,
-                    g,
-                );
+                line(WHITE, 1.0, [0.0, y, 20.0, y], c.transform, g);
             }
         },
     );
