@@ -1,36 +1,67 @@
-mod naming;
-mod elevator;
-mod person;
-mod entity;
+extern crate find_folder;
+extern crate piston_window;
 
-use rand::Rng;
-use crate::naming::NameGenerator;
-use crate::elevator::Elevator;
+use std::time::Instant;
+
+use piston_window::color::BLACK;
+use piston_window::types::Color;
+use piston_window::*;
+
+use crate::building::Building;
 use crate::entity::Entity;
-use crate::person::Person;
-use crate::person::PersonBuilder;
 use crate::person::Gender;
-use std::time::{Duration, SystemTime};
+use crate::person::PersonBuilder;
+use crate::world::World;
 
+mod building;
+mod elevator;
+mod elevator_shaft;
+mod entity;
+mod floor;
+mod name_generator;
+mod person;
+mod world;
 
-#[derive(Copy, Clone, Debug, PartialEq)]
-enum LocationType {
-    Building,
-    Floor,
-    Elevator,
+static GREY: Color = [
+    0x16 as f32 / 255.0,
+    0x16 as f32 / 255.0,
+    0x18 as f32 / 255.0,
+    1.0,
+];
+static WHITE: Color = [
+    0xf2 as f32 / 255.0,
+    0xf5 as f32 / 255.0,
+    0xf4 as f32 / 255.0,
+    1.0,
+];
+
+fn draw_building(mut window: &mut PistonWindow, event: &Event, building: &Building) {
+    window.draw_2d(event, |context, graphics, device| {
+        let rect = math::margin_rectangle(
+            [
+                25.0,
+                building.altitude as f64,
+                building.width as f64,
+                building.height as f64,
+            ],
+            5.0,
+        );
+        Rectangle::new_border(BLACK, 2.0).draw(
+            rect,
+            &context.draw_state,
+            context.transform,
+            graphics,
+        );
+    });
 }
-
-
-trait Location: Sized {
-    fn location_type() -> LocationType;
-}
-
 
 fn main() {
+    let mut world = World::new();
+
     let mut num_males = 0;
     let mut num_females = 0;
 
-    for i in 0..100 {
+    for _ in 0..100 {
         let person = PersonBuilder::new().finish();
         println!("{:?}", person);
 
@@ -39,34 +70,79 @@ fn main() {
         } else {
             num_females += 1;
         }
+        world.persons.push(person);
     }
 
-    println!("Generated {:?} people ({:?} female and {:?} male)", num_males + num_females, num_females, num_males);
+    println!(
+        "Generated {:?} people ({:?} female and {:?} male)",
+        num_males + num_females,
+        num_females,
+        num_males
+    );
 
-    let mut elevator: Elevator = Elevator::new();
-    elevator.direction = 1.0;
+    println!("Start: {}", world.building.elevator);
 
-    println!("Start: {}", elevator);
-
-    let start = SystemTime::now();
-    let mut last_time = start.duration_since(SystemTime::UNIX_EPOCH).unwrap();
-    let mut tick = 0;
+    let start = Instant::now();
+    let mut last_time = start.elapsed();
 
     println!("time\taltitude\tvelocity");
-    loop {
-        let current = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
+
+    let mut window: PistonWindow = WindowSettings::new("Project Winda", [1920, 1080])
+        .exit_on_esc(true)
+        .resizable(false)
+        .build()
+        .unwrap();
+
+    let assets = find_folder::Search::ParentsThenKids(3, 3)
+        .for_folder("assets")
+        .unwrap();
+    println!("{:?}", assets);
+    let mut glyphs = window
+        .load_font(assets.join("FiraSans-Regular.ttf"))
+        .unwrap();
+
+    while let Some(event) = window.next() {
+        let current = start.elapsed();
         let elapsed = current - last_time;
-
-        elevator.simulate(elapsed);
-
-        // if tick % 10000000 == 0 {
-        //     println!("{} ({:.3}s, elapsed={:?})", elevator, start.elapsed().unwrap().as_secs_f32(), elapsed);
-        // }
-        if tick % 10000000 == 0 {
-            println!("{:.3}\t{:.3}\t{:.3}", start.elapsed().unwrap().as_secs_f32(), elevator.altitude, elevator.velocity);
-        }
-
-        tick = tick + 1;
         last_time = current;
+
+        world.building.elevator.simulate(elapsed);
+
+        draw_building(&mut window, &event, &world.building);
+
+        window.draw_2d(&event, |context, graphics, device| {
+            clear(GREY, graphics);
+
+            let rect = math::margin_rectangle(
+                [25.0, world.building.elevator.altitude as f64 * 100.0, 80.0, 100.0],
+                1 as f64 * 5.0,
+            );
+            Rectangle::new_border(WHITE, 2.0).draw(
+                rect,
+                &context.draw_state,
+                context.transform,
+                graphics,
+            );
+
+            for i in 0..=10 {
+                text::Text::new_color(WHITE, 16)
+                    .draw(
+                        format!("{}m", i).as_str(),
+                        &mut glyphs,
+                        &context.draw_state,
+                        context.transform.trans(0.0, i as f64 * 100.0 - 2.0),
+                        graphics,
+                    )
+                    .unwrap();
+                line(
+                    WHITE,
+                    1.0,
+                    [0.0, i as f64 * 100.0, 20.0, i as f64 * 100.0],
+                    context.transform,
+                    graphics,
+                );
+            }
+            glyphs.factory.encoder.flush(device);
+        });
     }
 }

@@ -1,5 +1,6 @@
 use rand::Rng;
-use crate::naming::NameGenerator;
+
+use crate::name_generator::NameGenerator;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) enum Gender {
@@ -13,7 +14,7 @@ pub(crate) struct Person {
     pub(crate) gender: Gender,
     pub(crate) age: u8,
     pub(crate) weight: f32,
-    pub(crate) height: u8,
+    pub(crate) height: f32,
 }
 
 #[derive(Debug)]
@@ -23,7 +24,7 @@ pub(crate) struct PersonBuilder {
     gender: Option<Gender>,
     age: Option<u8>,
     weight: Option<f32>,
-    height: Option<u8>,
+    height: Option<f32>,
 }
 
 impl PersonBuilder {
@@ -58,7 +59,7 @@ impl PersonBuilder {
         self
     }
 
-    fn height(mut self, height: u8) -> PersonBuilder {
+    fn height(mut self, height: f32) -> PersonBuilder {
         self.height = Some(height);
         self
     }
@@ -69,27 +70,33 @@ impl PersonBuilder {
         // if no gender is supplied randomly select one
         let gender = match self.gender {
             Some(x) => x,
-            None => if rng.gen_range(0..=1) == 0 { Gender::Male } else { Gender::Female }
+            None => {
+                if rng.gen_range(0..=1) == 0 {
+                    Gender::Male
+                } else {
+                    Gender::Female
+                }
+            }
         };
 
         // if no name supplied generate random name
         let name = match self.name.clone() {
             Some(x) => x,
-            None => self.name_generator.generate_name(gender)
+            None => self.name_generator.generate_name(gender),
         };
 
         // if no age is supplied calculate random age between 6 (capable of walking and pressing
         // elevator buttons) and 99 (still able to walk on its own)
         let age = match self.age {
             Some(x) => x,
-            None => rng.gen_range(6..=99)
+            None => rng.gen_range(6..=99),
         };
 
         // if no weight supplied calculate height based on age and gender
         // TODO educated guess or formula
         let height = match self.height {
             Some(x) => x,
-            None => rng.gen_range(150..=190)
+            None => rng.gen_range(1.50..=1.90),
         };
 
         // if no weight supplied calculate weight based on Hamwi method,
@@ -97,10 +104,12 @@ impl PersonBuilder {
         // TODO add variation
         let weight = match self.weight {
             Some(x) => x,
-            None => if gender == Gender::Male {
-                48.0 + 1.1 * (height as f32 - 152.0)
-            } else {
-                45.4 + 0.9 * (height as f32 - 152.0)
+            None => {
+                if gender == Gender::Male {
+                    48.0 + 1.1 * (height - 1.52) * 100.0
+                } else {
+                    45.4 + 0.9 * (height - 1.52) * 100.0
+                }
             }
         };
 
